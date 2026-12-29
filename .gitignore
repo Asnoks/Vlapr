@@ -1,0 +1,17 @@
+# Rust build output
+/target/
+
+# Large compiled binaries & runtime DLLs (uploaded to GitHub Releases instead)
+/*.exe
+/*.dll
+/*.lnk
+/release/*.exe
+/website/downloads/*.exe
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+*.bak
+.vscode/
+.idea/
