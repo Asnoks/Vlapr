@@ -3,7 +3,9 @@
 
 #define AppName "Vlapr"
 #define AppFullName "Vlapr Media Player"
-#define AppVersion "1.0.2"
+#ifndef AppVersion
+  #define AppVersion "1.0.2"
+#endif
 #define AppPublisher "Vlapr"
 #define AppExeName "vlapr.exe"
 
