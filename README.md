@@ -4,8 +4,9 @@ Ultra-lightweight native Windows media player for video, audio, and images — b
 
 ## Download
 
-- **Direct Installer Download (Windows x64):**
-  https://github.com/Asnoks/Vlapr/releases/latest/download/Vlapr-Setup-1.0.0.exe
+- **Official Website:** https://vlapr.pages.dev
+- **Direct Installer Download (Windows x64 — v1.0.2):**
+  https://github.com/Asnoks/Vlapr/releases/latest/download/Vlapr-Setup-1.0.2.exe
 - **All Releases & SHA-256 Checksums:**
   https://github.com/Asnoks/Vlapr/releases
 
@@ -16,6 +17,7 @@ Ultra-lightweight native Windows media player for video, audio, and images — b
 - **3D Surround, 8D Audio & Safe Boost:** Built-in spatial audio modes with a true-peak ceiling limiter so audio never clips.
 - **Live Audio Visualizer:** Bars, Dots, and Wave modes + automatic embedded album cover art.
 - **Smart Subtitles & Mini Player:** Auto-loads matching subtitles (including `.ar.srt` / `.en.srt`), seek bar thumbnails, and always-on-top Mini Player (`P`).
+- **In-App Auto-Updater:** Checks GitHub Releases silently and lets you update in one click.
 - **Bilingual & Themeable:** Native Arabic (RTL) & English (LTR) + 4 accent themes (Coral, Blue, Emerald, Violet).
 
 ## Project Structure
