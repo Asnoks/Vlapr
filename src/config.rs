@@ -1,4 +1,3 @@
-use crate::audio_boost_mft::SpatialMode;
 use crate::theme::{AccentTheme, Language};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -114,6 +113,43 @@ impl VisualizerMode {
             VisualizerMode::Dots => VisualizerMode::Wave,
             VisualizerMode::Wave => VisualizerMode::Off,
             VisualizerMode::Off => VisualizerMode::Bars,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SpatialMode {
+    #[default]
+    Off,
+    Surround,
+    Audio8D,
+}
+
+impl SpatialMode {
+    pub fn cycle(self) -> Self {
+        match self {
+            SpatialMode::Off => SpatialMode::Surround,
+            SpatialMode::Surround => SpatialMode::Audio8D,
+            SpatialMode::Audio8D => SpatialMode::Off,
+        }
+    }
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (SpatialMode::Off, true) => "عادي",
+            (SpatialMode::Off, false) => "Stereo",
+            (SpatialMode::Surround, true) => "محيطي 3D",
+            (SpatialMode::Surround, false) => "3D Surround",
+            (SpatialMode::Audio8D, _) => "8D",
+        }
+    }
+
+    pub fn chip_label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (SpatialMode::Off, _) => "3D",
+            (SpatialMode::Surround, true) => "محيطي",
+            (SpatialMode::Surround, false) => "3D ON",
+            (SpatialMode::Audio8D, _) => "8D",
         }
     }
 }

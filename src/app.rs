@@ -1,5 +1,4 @@
-use crate::audio_boost_mft::SpatialMode;
-use crate::config::{AppConfig, AspectMode, EqPreset, Playlist, RepeatMode, StatsDelta, SubtitleSize, VisualizerMode};
+use crate::config::{AppConfig, AspectMode, EqPreset, Playlist, RepeatMode, SpatialMode, StatsDelta, SubtitleSize, VisualizerMode};
 use crate::cover_art::{extract_audio_meta, AudioMeta};
 use crate::media_types::{
     classify_path, display_name, file_ext_upper, find_matching_subtitle, format_time,
@@ -12,6 +11,7 @@ use crate::seek_thumb::SeekThumbCache;
 use crate::smtc::SmtcController;
 use crate::subtitle::SubtitleTrack;
 use crate::theme::{self, strings, Language};
+use crate::updater::{UpdateState, Updater};
 use crate::visualizer::{AudioVisualizer, BAND_COUNT};
 use crate::wic_image::{
     create_wic_factory, decode_image_file, decode_image_memory, decode_png_memory, save_bgra_image,
@@ -116,6 +116,7 @@ enum Action {
     WinMin,
     WinMax,
     WinClose,
+    AppUpdate,
     ToggleLang,
     CycleAccent,
     ToggleMini,
@@ -353,6 +354,8 @@ pub struct App {
     last_selection_batch: Option<Instant>,
     last_direct_open: Option<(Instant, String)>,
     selection_locked: bool,
+    updater: Updater,
+    last_update_state: UpdateState,
 }
 
 impl App {
@@ -483,9 +486,12 @@ impl App {
             last_selection_batch: None,
             last_direct_open: None,
             selection_locked: false,
+            updater: Updater::new(),
+            last_update_state: UpdateState::Idle,
         };
         app.rescan_library();
         app.sync_window_props();
+        app.updater.spawn_background_check();
         Ok(app)
     }
 
@@ -1932,6 +1938,28 @@ impl App {
         if self.seek_thumbs.poll_ready() {
             need_draw = true;
         }
+        let upd_state = self.updater.state();
+        if upd_state != self.last_update_state {
+            if matches!(upd_state, UpdateState::ReadyToRestart { .. }) {
+                let msg = if self.cfg.language == Language::Ar {
+                    "التحديث جاهز — اضغط «أعد التشغيل للتحديث» بالأعلى"
+                } else {
+                    "Update ready — click \"Restart to Update\" above"
+                };
+                self.toast(msg);
+            }
+            self.last_update_state = upd_state;
+            need_draw = true;
+        }
+        if self.updater.take_error().is_some() {
+            let msg = if self.cfg.language == Language::Ar {
+                "تعذّر تحميل التحديث — تحقق من الاتصال وحاول مجدداً"
+            } else {
+                "Update download failed — check connection and try again"
+            };
+            self.toast(msg);
+            need_draw = true;
+        }
         if let Some((ts, _)) = self.play_anim {
             if ts.elapsed().as_secs_f32() >= 0.44 {
                 self.play_anim = None;
@@ -2982,7 +3010,7 @@ impl App {
                 // VK_PRIOR (PageUp) -> Previous Chapter / Bookmark
                 self.jump_chapter_or_bookmark(-1);
             }
-            v if v == b'F' as u32 => self.pending_cmds.push(PendingCommand::ToggleFullscreen),
+            v if v == 0x7A => self.pending_cmds.push(PendingCommand::ToggleFullscreen), // VK_F11
             v if v == b'M' as u32 => self.execute_action(Action::ToggleMute),
             v if v == b'P' as u32 => self.pending_cmds.push(PendingCommand::ToggleMini),
             v if v == b'N' as u32 => self.play_relative(1),
@@ -3118,6 +3146,32 @@ impl App {
             Action::WinMin => self.pending_cmds.push(PendingCommand::WinMin),
             Action::WinMax => self.pending_cmds.push(PendingCommand::WinMax),
             Action::WinClose => self.pending_cmds.push(PendingCommand::WinClose),
+            Action::AppUpdate => {
+                match self.updater.state() {
+                    UpdateState::Available { .. } => {
+                        self.updater.start_download();
+                        let msg = if self.cfg.language == Language::Ar {
+                            "جاري تحميل التحديث..."
+                        } else {
+                            "Downloading update..."
+                        };
+                        self.toast(msg);
+                    }
+                    UpdateState::ReadyToRestart { .. } => {
+                        if self.updater.launch_installer_and_exit() {
+                            self.pending_cmds.push(PendingCommand::WinClose);
+                        } else {
+                            let msg = if self.cfg.language == Language::Ar {
+                                "تعذّر تشغيل المثبّت — حاول مجدداً"
+                            } else {
+                                "Failed to launch installer — try again"
+                            };
+                            self.toast(msg);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Action::ToggleLang => {
                 self.cfg.language = self.cfg.language.toggle();
                 self.needs_save = true;
@@ -3821,6 +3875,18 @@ impl App {
             }
             Action::ToggleMini => if ar { "النافذة المصغّرة (P)" } else { "Mini Player (P)" },
             Action::WinMin => if ar { "تصغير" } else { "Minimize" },
+            Action::AppUpdate => match self.updater.state() {
+                UpdateState::Available { .. } => {
+                    if ar { "تحميل التحديث الجديد" } else { "Download new update" }
+                }
+                UpdateState::Downloading { .. } => {
+                    if ar { "جاري تحميل التحديث..." } else { "Downloading update..." }
+                }
+                UpdateState::ReadyToRestart { .. } => {
+                    if ar { "إعادة التشغيل وتثبيت التحديث" } else { "Restart and install update" }
+                }
+                UpdateState::Idle => "",
+            },
             Action::WinMax => {
                 let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
                 if zoomed {
@@ -3834,7 +3900,7 @@ impl App {
             Action::WinClose => if ar { "إغلاق" } else { "Close" },
             Action::ToggleQueue => if ar { "قائمة التشغيل" } else { "Queue" },
             Action::CycleVisualizer => if ar { "تغيير شكل الموجات" } else { "Cycle visualizer" },
-            Action::ToggleFullscreen => if ar { "ملء الشاشة (F)" } else { "Fullscreen (F)" },
+            Action::ToggleFullscreen => if ar { "ملء الشاشة (F11)" } else { "Fullscreen (F11)" },
             Action::RotateImage => if ar { "تدوير 90°" } else { "Rotate 90°" },
             Action::FlipH => if ar { "قلب أفقي (H)" } else { "Flip horizontal (H)" },
             Action::FlipV => if ar { "قلب عمودي (V)" } else { "Flip vertical (V)" },
@@ -4322,6 +4388,7 @@ impl App {
         self.draw_pill_btn(close_r, "×", theme::SURFACE, theme::DANGER, Action::WinClose);
         self.draw_pill_btn(min_r, "–", theme::SURFACE, theme::SURFACE_HOVER, Action::WinMin);
         self.draw_pill_btn(mini_r, "⧉", theme::SURFACE, theme::SURFACE_HOVER, Action::ToggleMini);
+        self.draw_update_pill(mini_r.x - 8.0, 9.0);
 
         // Main cozy card (hero clock + title + live visualizer)
         let pad = 18.0;
@@ -5019,6 +5086,7 @@ impl App {
                 self.draw_pill_btn(min_r, "–", theme::SURFACE, theme::SURFACE_HOVER, Action::WinMin);
                 self.draw_pill_btn(mini_r, "⧉", theme::SURFACE, theme::SURFACE_HOVER, Action::ToggleMini);
                 self.draw_pin_btn(pin_r);
+                self.draw_update_pill(pin_r.x - 8.0, 9.0);
             } else {
                 let close_r = RectF::new(w - 38.0, 9.0, 28.0, 28.0);
                 let exit_r = RectF::new(w - 72.0, 9.0, 30.0, 28.0);
@@ -5448,8 +5516,84 @@ impl App {
             self.draw_win_max_btn(RectF::new(w - 72.0, btn_y, 28.0, 28.0));
             self.draw_pill_btn(RectF::new(w - 104.0, btn_y, 28.0, 28.0), "–", theme::SURFACE, theme::SURFACE_HOVER, Action::WinMin);
             self.draw_pill_btn(RectF::new(w - 142.0, btn_y, 32.0, 28.0), "⧉", theme::SURFACE, theme::SURFACE_HOVER, Action::ToggleMini);
+            self.draw_update_pill(w - 150.0, btn_y);
         } else {
             self.draw_pill_btn(RectF::new(close_r.x - bw - 4.0, btn_y, bw, bh), "⤢", theme::SURFACE, theme::SURFACE_HOVER, Action::ToggleMini);
+        }
+    }
+
+    fn draw_update_pill(&mut self, right_edge_x: f32, y: f32) {
+        let state = self.updater.state();
+        let ar = self.cfg.language == Language::Ar;
+        let (label, pill_w, clickable, progress) = match &state {
+            UpdateState::Idle => return,
+            UpdateState::Available { version, .. } => {
+                let txt = if ar {
+                    format!("تحديث v{version} ↑")
+                } else {
+                    format!("Update v{version} ↑")
+                };
+                (txt, if ar { 112.0 } else { 116.0 }, true, None)
+            }
+            UpdateState::Downloading { percent, .. } => {
+                let txt = if ar {
+                    format!("تحديث {percent}%")
+                } else {
+                    format!("Updating {percent}%")
+                };
+                (txt, 108.0, false, Some(*percent))
+            }
+            UpdateState::ReadyToRestart { .. } => {
+                let txt = if ar {
+                    "أعد التشغيل للتحديث ↻".to_string()
+                } else {
+                    "Restart to Update ↻".to_string()
+                };
+                (txt, if ar { 148.0 } else { 146.0 }, true, None)
+            }
+        };
+
+        if right_edge_x - pill_w < 130.0 {
+            return;
+        }
+        let r = RectF::new(right_edge_x - pill_w, y, pill_w, 28.0);
+        let hovered = clickable && r.contains(self.mouse_x, self.mouse_y);
+
+        if let Some(pct) = progress {
+            self.renderer.fill_rounded(r, 14.0, theme::accent_dim());
+            let fill_w = (r.w * (pct as f32 / 100.0)).clamp(0.0, r.w);
+            if fill_w > 6.0 {
+                self.renderer
+                    .fill_rounded(RectF::new(r.x, r.y, fill_w, r.h), 14.0, theme::accent());
+            }
+            self.renderer.stroke_rounded(r, 14.0, theme::accent(), 1.0);
+            self.renderer.draw_text(
+                &label,
+                r,
+                FontKind::Small,
+                theme::CREAM,
+                TextAlign::Center,
+                self.cfg.language,
+            );
+        } else {
+            let bg = if hovered {
+                theme::accent_soft()
+            } else {
+                theme::accent()
+            };
+            self.renderer.fill_rounded(r, 14.0, bg);
+            self.renderer.draw_text(
+                &label,
+                r,
+                FontKind::Small,
+                theme::TEXT_DARK,
+                TextAlign::Center,
+                self.cfg.language,
+            );
+            self.hits.push(HitZone {
+                rect: r,
+                action: Action::AppUpdate,
+            });
         }
     }
 
@@ -6308,11 +6452,6 @@ impl App {
             76.0, Action::ResetStats, has_stats, false,
         );
         // Bottom app info chip
-        let exe_mb = std::env::current_exe()
-            .ok()
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
-            .unwrap_or(0.8);
         let info_r = RectF::new(c3.x + 16.0, c3.bottom() - 56.0, c3.w - 32.0, 40.0);
         self.renderer.fill_rounded(info_r, 12.0, theme::SURFACE_DEEP);
         self.renderer.stroke_rounded(info_r, 12.0, theme::BORDER_SUBTLE, 0.8);
@@ -6320,8 +6459,8 @@ impl App {
             .player
             .as_ref()
             .map(|p| p.engine_label())
-            .unwrap_or("Native");
-        let info_txt = format!("Vlapr v1.0  •  {exe_mb:.2} MB  •  {eng_lbl}");
+            .unwrap_or("libmpv");
+        let info_txt = format!("Vlapr v1.0  •  {eng_lbl}");
         self.renderer.draw_text(&info_txt, info_r, FontKind::Mono, theme::TEXT_MUTED, TextAlign::Center, Language::En);
 
         // 3) Floating Per-Category Keyboard Shortcuts Popover on Hover
@@ -6340,7 +6479,7 @@ impl App {
                             ("Space", "تشغيل / إيقاف مؤقت"),
                             ("← / →", &seek_desc),
                             ("↑ / ↓", "رفع / خفض الصوت (0–200%)"),
-                            ("F / M / P", "ملء الشاشة / كتم / نافذة مصغّرة"),
+                            ("F11 / M / P", "ملء الشاشة / كتم / نافذة مصغّرة"),
                             ("N / B", "الفيديو التالي / السابق"),
                             ("R", "تدوير الفيديو 90°"),
                             ("Ctrl+عجلة / + -", "تكبير المشهد (وسحب للتحريك)"),
@@ -6357,7 +6496,7 @@ impl App {
                             ("Space", "Play / Pause"),
                             ("← / →", &seek_desc),
                             ("↑ / ↓", "Volume Up / Down (0–200%)"),
-                            ("F / M / P", "Fullscreen / Mute / Mini Player"),
+                            ("F11 / M / P", "Fullscreen / Mute / Mini Player"),
                             ("N / B", "Next / Previous Video"),
                             ("R", "Rotate Video 90°"),
                             ("Ctrl+Wheel / +-", "Zoom Video (drag to pan)"),
@@ -6415,7 +6554,7 @@ impl App {
                             ("T", "إظهار / إخفاء شريط المصغّرات"),
                             ("I", "عرض معلومات الصورة"),
                             ("H / V", "قلب أفقي / عمودي"),
-                            ("F", "ملء الشاشة"),
+                            ("F11", "ملء الشاشة"),
                             ("Del", "حذف الصورة لسلة المحذوفات"),
                         ]
                     } else {
@@ -6428,7 +6567,7 @@ impl App {
                             ("T", "Toggle Filmstrip"),
                             ("I", "Toggle Image Info"),
                             ("H / V", "Flip Horizontal / Vertical"),
-                            ("F", "Fullscreen"),
+                            ("F11", "Fullscreen"),
                             ("Del", "Move to Recycle Bin"),
                         ]
                     },

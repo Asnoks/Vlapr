@@ -1,12 +1,19 @@
-use crate::audio_boost_mft::SpatialMode;
-use crate::config::{EqPreset, VideoQuality};
-use crate::mf_player::EngineEvents;
+use crate::config::{EqPreset, SpatialMode, VideoQuality};
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+
+#[derive(Clone, Default)]
+pub struct EngineEvents {
+    pub ended: Arc<AtomicBool>,
+    pub error: Arc<AtomicBool>,
+    pub metadata_ready: Arc<AtomicBool>,
+    pub seeked: Arc<AtomicBool>,
+    pub dirty: Arc<AtomicBool>,
+}
 use windows::core::{Interface, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct3D11::{

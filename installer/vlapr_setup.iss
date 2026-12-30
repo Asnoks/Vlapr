@@ -72,9 +72,10 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "{#
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "{#AppFullName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Parameters: "--init-prefs --lang={code:GetSelectedLang} --accent={code:GetSelectedAccent}"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#AppExeName}"; Parameters: "--init-prefs --lang={code:GetSelectedLang} --accent={code:GetSelectedAccent}"; Flags: runhidden waituntilterminated; Check: ShouldInitPrefs
 Filename: "{app}\{#AppExeName}"; Parameters: "--register"; Flags: runhidden waituntilterminated; Tasks: registerassoc
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Flags: nowait postinstall; Check: ShouldRelaunchSilent
 
 [UninstallRun]
 Filename: "{app}\{#AppExeName}"; Parameters: "--unregister"; RunOnceId: "UnregisterVlapr"; Flags: runhidden waituntilterminated
@@ -264,6 +265,17 @@ begin
     RbThemeViolet.Checked := True
   else
     RbThemeCoral.Checked := True;
+end;
+
+function ShouldRelaunchSilent: Boolean;
+begin
+  Result := ExpandConstant('{param:VLAPR_RELAUNCH|0}') = '1';
+end;
+
+function ShouldInitPrefs: Boolean;
+begin
+  { Skip overwriting user language/theme during silent auto-updates }
+  Result := not ShouldRelaunchSilent;
 end;
 
 function GetSelectedLang(Param: String): String;

@@ -203,28 +203,3 @@ pub fn find_matching_subtitle(media_path: &Path) -> Option<PathBuf> {
     }
     None
 }
-
-pub fn file_uri_from_path(path: &Path) -> String {
-    let abs = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut s = abs.to_string_lossy().into_owned();
-    if let Some(stripped) = s.strip_prefix(r"\\?\") {
-        s = stripped.to_string();
-    }
-    let s = s.replace('\\', "/");
-    let mut encoded = String::with_capacity(s.len() + 16);
-    encoded.push_str("file:///");
-    for byte in s.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' | b':' | b'~' => {
-                encoded.push(byte as char);
-            }
-            _ => {
-                encoded.push('%');
-                let hex = b"0123456789ABCDEF";
-                encoded.push(hex[(byte >> 4) as usize] as char);
-                encoded.push(hex[(byte & 0x0F) as usize] as char);
-            }
-        }
-    }
-    encoded
-}

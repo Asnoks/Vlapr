@@ -1,18 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod audio_boost_mft;
 mod config;
 mod cover_art;
 mod media_player;
 mod media_types;
-mod mf_player;
 mod mpv_player;
 mod renderer;
 mod seek_thumb;
 mod smtc;
 mod subtitle;
 mod theme;
+mod updater;
 mod visualizer;
 mod wic_image;
 mod win_dialogs;
