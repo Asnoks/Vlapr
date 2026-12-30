@@ -33,12 +33,12 @@ if (-not (Test-Path $iscc)) { throw "Inno Setup 7 compiler not found at $iscc" }
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
 Write-Host "[4/4] Generating SHA-256 integrity checksums..." -ForegroundColor Cyan
-$setupExe = "$root\release\Vlapr-Setup-1.0.0.exe"
+$setupExe = "$root\release\Vlapr-Setup-1.0.1.exe"
 $hSetup = (Get-FileHash $setupExe -Algorithm SHA256).Hash
 $hApp   = (Get-FileHash "$root\vlapr.exe" -Algorithm SHA256).Hash
 @(
-    "# Vlapr 1.0.0 SHA-256 Checksums"
-    "$hSetup  Vlapr-Setup-1.0.0.exe"
+    "# Vlapr 1.0.1 SHA-256 Checksums"
+    "$hSetup  Vlapr-Setup-1.0.1.exe"
     "$hApp  vlapr.exe"
 ) | Set-Content "$root\release\SHA256SUMS.txt" -Encoding UTF8
 
