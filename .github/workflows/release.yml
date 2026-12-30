@@ -89,10 +89,16 @@ jobs:
       - name: Install Inno Setup 7
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $iscc7 = "C:\Program Files (x86)\Inno Setup 7\ISCC.exe"
           $iscc7_64 = "C:\Program Files\Inno Setup 7\ISCC.exe"
           if (-not (Test-Path $iscc7) -and -not (Test-Path $iscc7_64)) {
-            Invoke-WebRequest -Uri "https://jrsoftware.org/download.php/is.exe" -OutFile "innosetup.exe"
+            $headers = @{ "User-Agent" = "Vlapr-CI" }
+            $isRel = Invoke-RestMethod -Uri "https://api.github.com/repos/jrsoftware/issrc/releases/latest" -Headers $headers
+            $isAsset = $isRel.assets | Where-Object { $_.name -match "^innosetup-7\..*-x64\.exe$" } | Select-Object -First 1
+            if (-not $isAsset) { throw "Could not find Inno Setup 7 x64 asset" }
+            Write-Host "Downloading $($isAsset.name)..."
+            Invoke-WebRequest -Uri $isAsset.browser_download_url -OutFile "innosetup.exe"
             Start-Process -FilePath ".\innosetup.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS" -Wait
           }
 
