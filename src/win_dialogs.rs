@@ -544,7 +544,7 @@ pub fn install_vlapr() {
     // 2) Add to Windows Apps & Features (HKCU Uninstall)
     let uninst_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\vlapr";
     let _ = set_hkcu_sz(uninst_key, Some("DisplayName"), "Vlapr Media Player");
-    let _ = set_hkcu_sz(uninst_key, Some("DisplayVersion"), "1.0.0");
+    let _ = set_hkcu_sz(uninst_key, Some("DisplayVersion"), env!("CARGO_PKG_VERSION"));
     let _ = set_hkcu_sz(uninst_key, Some("Publisher"), "Vlapr");
     let _ = set_hkcu_sz(uninst_key, Some("DisplayIcon"), &format!("\"{exe_str}\",0"));
     let _ = set_hkcu_sz(uninst_key, Some("InstallLocation"), &dir_str);
