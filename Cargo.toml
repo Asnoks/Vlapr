@@ -1,6 +1,6 @@
 [package]
 name = "vlapr"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "Vlapr - Ultra-lightweight native Windows media player for video, audio, and images"
 

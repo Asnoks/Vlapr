@@ -6460,7 +6460,7 @@ impl App {
             .as_ref()
             .map(|p| p.engine_label())
             .unwrap_or("libmpv");
-        let info_txt = format!("Vlapr v1.0  •  {eng_lbl}");
+        let info_txt = format!("Vlapr v{}  •  {eng_lbl}", env!("CARGO_PKG_VERSION"));
         self.renderer.draw_text(&info_txt, info_r, FontKind::Mono, theme::TEXT_MUTED, TextAlign::Center, Language::En);
 
         // 3) Floating Per-Category Keyboard Shortcuts Popover on Hover

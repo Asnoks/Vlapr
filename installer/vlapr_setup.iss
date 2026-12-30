@@ -3,7 +3,7 @@
 
 #define AppName "Vlapr"
 #define AppFullName "Vlapr Media Player"
-#define AppVersion "1.0.1"
+#define AppVersion "1.0.2"
 #define AppPublisher "Vlapr"
 #define AppExeName "vlapr.exe"
 
@@ -43,9 +43,9 @@ OutputDir=..\release
 OutputBaseFilename=Vlapr-Setup-{#AppVersion}
 
 ; Embedded Windows Version Info on the installer executable
-VersionInfoVersion=1.0.1.0
+VersionInfoVersion=1.0.2.0
 VersionInfoProductName={#AppName}
-VersionInfoProductVersion=1.0.1.0
+VersionInfoProductVersion=1.0.2.0
 VersionInfoDescription={#AppFullName} Setup
 VersionInfoCompany={#AppPublisher}
 VersionInfoCopyright=Copyright (C) 2026 {#AppPublisher}

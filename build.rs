@@ -20,7 +20,7 @@ fn main() {
         fs::read("assets/vlapr.manifest").expect("failed to read assets/vlapr.manifest");
 
     let (group_icon, icon_payloads) = parse_ico(&ico_bytes).expect("invalid assets/vlapr.ico");
-    let version_info = build_version_info(1, 0, 1, 0);
+    let version_info = build_version_info(1, 0, 2, 0);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let res_obj = out_dir.join("vlapr_res.o");
