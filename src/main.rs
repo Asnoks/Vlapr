@@ -225,6 +225,80 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     })
 }
 
+fn execute_toggle_fullscreen(hwnd: HWND) {
+    let Some(op) = with_app(|app| app.take_fullscreen_op()) else {
+        return;
+    };
+    unsafe {
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, GWL_STYLE, HWND_NOTOPMOST,
+            HWND_TOP, SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, WS_VISIBLE,
+        };
+        if op.enter {
+            if op.restore_zoomed {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let fs_style = (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_SYSMENU | WS_MINIMIZEBOX).0 as isize;
+            SetWindowLongPtrW(hwnd, GWL_STYLE, fs_style);
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                let mr = mi.rcMonitor;
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOP,
+                    mr.left,
+                    mr.top,
+                    mr.right - mr.left,
+                    mr.bottom - mr.top,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            }
+        } else {
+            if let Some(st) = op.restore_style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, st);
+            }
+            if op.restore_zoomed {
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi = MONITORINFO {
+                    cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                    let wr = mi.rcWork;
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_NOTOPMOST,
+                        wr.left,
+                        wr.top,
+                        wr.right - wr.left,
+                        wr.bottom - wr.top,
+                        SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                    );
+                }
+                let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            } else if let Some(r) = op.restore_rect {
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_NOTOPMOST,
+                    r.left,
+                    r.top,
+                    (r.right - r.left).max(480),
+                    (r.bottom - r.top).max(360),
+                    SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            } else if let Some(mut wp) = op.restore_wp {
+                let _ = SetWindowPlacement(hwnd, &mut wp);
+            }
+        }
+    }
+    with_app(|app| app.request_repaint());
+}
+
 fn run_pending_commands(hwnd: HWND) {
     let cmds = with_app(|app| app.take_pending_commands()).unwrap_or_default();
     for cmd in cmds {
@@ -280,7 +354,7 @@ fn run_pending_commands(hwnd: HWND) {
             PendingCommand::WinMax => unsafe {
                 let is_fs = with_app(|app| app.is_fullscreen()).unwrap_or(false);
                 if is_fs {
-                    with_app(|app| app.toggle_fullscreen());
+                    execute_toggle_fullscreen(hwnd);
                 } else if IsZoomed(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                 } else {
@@ -291,9 +365,13 @@ fn run_pending_commands(hwnd: HWND) {
                 let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
             },
             PendingCommand::ToggleFullscreen => {
-                with_app(|app| app.toggle_fullscreen());
+                execute_toggle_fullscreen(hwnd);
             }
             PendingCommand::ToggleMini => {
+                let is_fs = with_app(|app| app.is_fullscreen()).unwrap_or(false);
+                if is_fs {
+                    execute_toggle_fullscreen(hwnd);
+                }
                 with_app(|app| app.toggle_mini_mode());
             }
             PendingCommand::DragCaption => unsafe {
@@ -798,7 +876,6 @@ unsafe extern "system" fn wnd_proc(
                     });
                 }
                 run_pending_commands(hwnd);
-                let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
             }
             LRESULT(0)
         }
@@ -867,14 +944,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         mpv_player::WM_MPV_UPDATE => {
-            let (need_paint, in_move) = with_app(|app| {
-                let p = app.on_mpv_frame_ready();
-                (p, app.is_in_size_move())
-            })
-            .unwrap_or((false, false));
-            if need_paint && !in_move {
-                let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
-            }
+            with_app(|app| app.on_mpv_frame_ready());
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {

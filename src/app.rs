@@ -35,10 +35,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SendMessageW,
-    SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_NOTOPMOST, HWND_TOP,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MAXIMIZE, SW_RESTORE,
-    WINDOWPLACEMENT, WS_CLIPCHILDREN, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_VISIBLE,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SendMessageW, SetPropW,
+    SetWindowPos, ShowWindow, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED,
+    SWP_SHOWWINDOW, SW_MAXIMIZE, SW_RESTORE, WINDOWPLACEMENT,
 };
 
 #[link(name = "winmm")]
@@ -227,6 +226,14 @@ pub enum PendingCommand {
     SetMediaHotkeys(bool),
 }
 
+pub struct FullscreenOp {
+    pub enter: bool,
+    pub restore_style: Option<isize>,
+    pub restore_zoomed: bool,
+    pub restore_rect: Option<RECT>,
+    pub restore_wp: Option<WINDOWPLACEMENT>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DragMode {
     None,
@@ -350,6 +357,7 @@ pub struct App {
     in_size_move: bool,
     last_hud_redraw: Instant,
     last_hud_hover_paint: Instant,
+    last_state_poll: Instant,
     last_hovered_action: Option<Action>,
     last_selection_batch: Option<Instant>,
     last_direct_open: Option<(Instant, String)>,
@@ -482,6 +490,7 @@ impl App {
             in_size_move: false,
             last_hud_redraw: Instant::now(),
             last_hud_hover_paint: Instant::now(),
+            last_state_poll: Instant::now(),
             last_hovered_action: None,
             last_selection_batch: None,
             last_direct_open: None,
@@ -633,6 +642,7 @@ impl App {
         }
     }
 
+    #[allow(dead_code)]
     pub fn is_in_size_move(&self) -> bool {
         self.in_size_move
     }
@@ -1173,7 +1183,7 @@ impl App {
         true
     }
 
-    fn request_repaint(&mut self) {
+    pub fn request_repaint(&mut self) {
         self.dirty = true;
         unsafe {
             let _ = InvalidateRect(self.hwnd, None, false);
@@ -1912,21 +1922,23 @@ impl App {
         }
     }
 
-    pub fn on_mpv_frame_ready(&mut self) -> bool {
-        if let Some(p) = self.player.as_mut() {
+    pub fn on_mpv_frame_ready(&mut self) {
+        if self.current_kind == Some(MediaKind::Video)
+            && (self.tab == Tab::Player || self.mini_mode)
+            && !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(self.hwnd).as_bool() }
+            && !self.in_size_move
+        {
+            // Only schedule a low-priority WM_PAINT — never run mpv render or UpdateWindow()
+            // synchronously inside WM_MPV_UPDATE, so input messages (mouse move, double-click,
+            // F11, Esc) always take priority even when 60fps video saturates the GPU.
+            // `render_inner()` clears `msg_queued` right before calling `transfer_video_frame()`.
+            self.request_repaint();
+        } else if let Some(p) = self.player.as_mut() {
             p.clear_mpv_update_flag();
-            if self.current_kind == Some(MediaKind::Video) && self.tab == Tab::Player {
-                self.last_video_poll = Instant::now();
-                let (_, changed) = p.transfer_video_frame(&self.renderer.d3d_device);
-                if changed {
-                    self.request_repaint();
-                    return true;
-                }
-            } else if p.is_playing {
+            if p.is_playing {
                 p.drain_video_tick();
             }
         }
-        false
     }
 
     pub fn tick(&mut self) {
@@ -1991,25 +2003,23 @@ impl App {
 
         let mut video_frame_changed = false;
         if let Some(p) = self.player.as_mut() {
-            p.clear_mpv_update_flag();
             if p.loaded {
                 // While actively dragging the seek bar, skip synchronous mpv_get_property polling
                 // so the UI thread never blocks on mpv's core lock during in-flight seeks!
                 if self.drag == DragMode::Seek {
                     playing_media = p.is_playing;
                     if self.current_kind == Some(MediaKind::Video)
-                        && self.tab == Tab::Player
+                        && (self.tab == Tab::Player || self.mini_mode)
                         && p.has_frame_ready()
                     {
-                        self.last_video_poll = Instant::now();
-                        let (_, frame_changed) = p.transfer_video_frame(&self.renderer.d3d_device);
-                        if frame_changed {
-                            video_frame_changed = true;
-                            need_draw = true;
-                        }
+                        video_frame_changed = true;
+                        need_draw = true;
                     }
                 } else {
-                    p.poll_state();
+                    if self.last_state_poll.elapsed().as_millis() >= 100 {
+                        self.last_state_poll = Instant::now();
+                        p.poll_state();
+                    }
                     playing_media = p.is_playing;
                     if p.events.dirty.swap(false, Ordering::Relaxed) {
                         // During video playback, avoid forcing redundant 60fps repaints on every
@@ -2054,14 +2064,13 @@ impl App {
                         }
                     }
                     if self.current_kind == Some(MediaKind::Video) {
-                        if self.tab == Tab::Player {
-                            self.last_video_poll = Instant::now();
-                            let (_, frame_changed) = p.transfer_video_frame(&self.renderer.d3d_device);
-                            if frame_changed {
+                        if self.tab == Tab::Player || self.mini_mode {
+                            if p.has_frame_ready() {
                                 video_frame_changed = true;
                                 need_draw = true;
                             }
                         } else if playing_media {
+                            p.clear_mpv_update_flag();
                             p.drain_video_tick();
                         }
                     }
@@ -2264,104 +2273,59 @@ impl App {
         }
     }
 
-    pub fn toggle_fullscreen(&mut self) {
-        unsafe {
-            if !self.fullscreen {
-                let mut wp = WINDOWPLACEMENT {
-                    length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-                    ..Default::default()
-                };
+    pub fn take_fullscreen_op(&mut self) -> FullscreenOp {
+        // State transition runs inside `APP` borrow, then Win32 SetWindowLongPtrW/SetWindowPos/ShowWindow
+        // executes *outside* the RefCell borrow in `main.rs` so re-entrant WM_SIZE / WM_NCCALCSIZE /
+        // WM_GETMINMAXINFO / WM_NCHITTEST always observe the updated `self.fullscreen` state.
+        let op = if !self.fullscreen {
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let was_zoomed;
+            let style;
+            let mut wr = RECT::default();
+            unsafe {
                 let _ = GetWindowPlacement(self.hwnd, &mut wp);
-                self.saved_wp = Some(wp);
-                self.saved_was_zoomed = IsZoomed(self.hwnd).as_bool();
-                self.saved_style = Some(GetWindowLongPtrW(self.hwnd, GWL_STYLE));
-                let mut wr = RECT::default();
+                was_zoomed = IsZoomed(self.hwnd).as_bool();
+                style = GetWindowLongPtrW(self.hwnd, GWL_STYLE);
                 let _ = GetWindowRect(self.hwnd, &mut wr);
-                self.saved_rect = Some(wr);
-
-                self.fullscreen = true;
-                self.mini_mode = false;
-                if self.saved_was_zoomed {
-                    let _ = ShowWindow(self.hwnd, SW_RESTORE);
-                }
-                let fs_style = (WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_SYSMENU | WS_MINIMIZEBOX).0 as isize;
-                SetWindowLongPtrW(self.hwnd, GWL_STYLE, fs_style);
-
-                let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(
-                    self.hwnd,
-                    windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
-                );
-                let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
-                    cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
-                    ..Default::default()
-                };
-                if windows::Win32::Graphics::Gdi::GetMonitorInfoW(mon, &mut mi).as_bool() {
-                    let mr = mi.rcMonitor;
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_TOP,
-                        mr.left,
-                        mr.top,
-                        mr.right - mr.left,
-                        mr.bottom - mr.top,
-                        SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                    );
-                }
-            } else {
-                self.fullscreen = false;
-                if let Some(st) = self.saved_style.take() {
-                    SetWindowLongPtrW(self.hwnd, GWL_STYLE, st);
-                }
-                if self.saved_was_zoomed {
-                    let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(
-                        self.hwnd,
-                        windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
-                    );
-                    let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
-                        cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
-                        ..Default::default()
-                    };
-                    if windows::Win32::Graphics::Gdi::GetMonitorInfoW(mon, &mut mi).as_bool() {
-                        let wr = mi.rcWork;
-                        let _ = SetWindowPos(
-                            self.hwnd,
-                            HWND_NOTOPMOST,
-                            wr.left,
-                            wr.top,
-                            wr.right - wr.left,
-                            wr.bottom - wr.top,
-                            SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                        );
-                    }
-                    let _ = ShowWindow(self.hwnd, SW_MAXIMIZE);
-                } else if let Some(r) = self.saved_rect.take() {
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_NOTOPMOST,
-                        r.left,
-                        r.top,
-                        (r.right - r.left).max(480),
-                        (r.bottom - r.top).max(360),
-                        SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                    );
-                } else if let Some(mut wp) = self.saved_wp.take() {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPlacement(
-                        self.hwnd, &mut wp,
-                    );
-                }
-                self.saved_was_zoomed = false;
             }
-        }
+            self.saved_wp = Some(wp);
+            self.saved_was_zoomed = was_zoomed;
+            self.saved_style = Some(style);
+            self.saved_rect = Some(wr);
+            self.fullscreen = true;
+            self.mini_mode = false;
+            FullscreenOp {
+                enter: true,
+                restore_style: None,
+                restore_zoomed: was_zoomed,
+                restore_rect: None,
+                restore_wp: None,
+            }
+        } else {
+            self.fullscreen = false;
+            let restore_style = self.saved_style.take();
+            let restore_zoomed = self.saved_was_zoomed;
+            let restore_rect = self.saved_rect.take();
+            let restore_wp = self.saved_wp.take();
+            self.saved_was_zoomed = false;
+            FullscreenOp {
+                enter: false,
+                restore_style,
+                restore_zoomed,
+                restore_rect,
+                restore_wp,
+            }
+        };
         self.drag = DragMode::None;
         self.last_mouse_move = Instant::now();
-        self.request_repaint();
+        op
     }
 
     pub fn toggle_mini_mode(&mut self) {
         unsafe {
-            if self.fullscreen {
-                self.toggle_fullscreen();
-            }
             let dpi = self.renderer.dpi.max(96.0);
             if !self.mini_mode {
                 let was_zoomed = IsZoomed(self.hwnd).as_bool();
@@ -2608,36 +2572,16 @@ impl App {
             let hover_changed = cur_hover != self.last_hovered_action;
             self.last_hovered_action = cur_hover;
 
-            let mut need_immediate_frame = false;
-            if self.last_video_poll.elapsed().as_millis() >= 8 {
-                self.last_video_poll = Instant::now();
-                if let Some(p) = self.player.as_mut() {
-                    if p.loaded {
-                        if self.drag == DragMode::Volume {
-                            p.poll_state();
-                        }
-                        let (_, changed) = p.transfer_video_frame(&self.renderer.d3d_device);
-                        if changed {
-                            need_immediate_frame = true;
-                        }
-                    }
-                }
-            }
             let over_hud = self.drag == DragMode::Volume
                 || y <= 54.0
                 || y >= self.renderer.height_dip - 116.0
                 || self.mini_mode;
-            let hud_due = over_hud && self.last_hud_hover_paint.elapsed().as_millis() >= 12;
-            if need_immediate_frame || was_hud_hidden || hover_changed || hud_due {
-                if hover_changed || hud_due {
-                    self.last_hud_hover_paint = Instant::now();
-                }
+            let hud_due = over_hud && self.last_hud_hover_paint.elapsed().as_millis() >= 14;
+            if was_hud_hidden || hover_changed || hud_due {
+                self.last_hud_hover_paint = Instant::now();
+                // Schedule a coalesced WM_PAINT without calling transfer_video_frame() or UpdateWindow()
+                // on the mouse-move path so moving the mouse wakes the HUD instantaneously even at 60fps.
                 self.request_repaint();
-                if need_immediate_frame {
-                    unsafe {
-                        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(self.hwnd);
-                    }
-                }
             }
             return;
         }
@@ -3679,6 +3623,12 @@ impl App {
         if poll_video && self.current_kind == Some(MediaKind::Video) && (self.tab == Tab::Player || self.mini_mode) {
             if let Some(p) = self.player.as_mut() {
                 if p.loaded {
+                    p.clear_mpv_update_flag();
+                    self.last_video_poll = Instant::now();
+                    if self.drag != DragMode::Seek && self.last_state_poll.elapsed().as_millis() >= 120 {
+                        self.last_state_poll = Instant::now();
+                        p.poll_state();
+                    }
                     let _ = p.transfer_video_frame(&self.renderer.d3d_device);
                 }
             }
